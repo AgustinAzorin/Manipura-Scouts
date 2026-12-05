@@ -6,7 +6,6 @@ import {
   faltantesAnexo,
   faltantesVersionFinal,
   NOMBRE_CAMPO_ANEXO,
-  normalizarTexto,
   ordenarGrilla,
   puede,
   type AnexoDTO,
@@ -18,10 +17,12 @@ import {
 } from '@scouttracker/shared';
 import type { Insertable } from 'kysely';
 import { sesionDe, type Dependencias } from '../app';
-import { json, type TablaAnexos } from '../db';
+import { json, type FilaAnexo, type FilaAnexoIndividual, type TablaAnexos } from '../db';
 import { conflicto, ErrorHttp, noEncontrado, sinPermiso, validacion } from '../errores';
 import { exigir, exigirAdminGrupo, type Sesion } from '../servicios/acceso';
 import { cargarActividad } from '../servicios/actividades';
+import { columnasCambiadas, contenidoParaCopiar, esquemaAnexo, validarCategoria, validarEdades } from '../servicios/anexos';
+import { cargarAnexoIndividual, permisosAnexoIndividual, veAnexosDelGrupo } from '../servicios/anexos-individuales';
 import { cargarRama } from '../servicios/fichas';
 import {
   cabeceraDeRama,
@@ -86,36 +87,6 @@ const esquemaFicha = z
     grilla: z.array(esquemaFila).max(100),
   })
   .partial();
-
-const enteroOpcional = (max: number) => z.number().int().min(0).max(max).nullable();
-
-/** RD-005 */
-const esquemaAnexo = z
-  .object({
-    titulo: z.string().trim().max(300),
-    categoriaId: z.string().uuid().nullable(),
-    edadDesde: enteroOpcional(120),
-    edadHasta: enteroOpcional(120),
-    participantes: enteroOpcional(10_000),
-    duracionMinutos: enteroOpcional(60 * 24 * 7),
-    espacio: z.string().trim().max(300),
-    educadores: z
-      .string()
-      .trim()
-      .max(20)
-      .refine((v) => v === '' || normalizarTexto(v) === 'todos' || /^\d{1,3}$/.test(v), 'Indicá un número o "todos"')
-      .transform((v) => (normalizarTexto(v) === 'todos' ? 'todos' : v)),
-    equipos: z.number().int().min(1).max(100).nullable(),
-    motivacion: z.string().trim().max(2000),
-    objetivos: z.string().trim().max(5000),
-    areas: z.string().trim().max(2000),
-    materiales: z
-      .array(z.object({ cantidad: z.number().positive().max(100_000).nullable(), descripcion: z.string().trim().min(1, 'Falta la descripción').max(300), porEquipo: z.boolean() }))
-      .max(100),
-    desarrollo: z.string().max(30_000),
-  })
-  .partial()
-  .refine((a) => a.edadDesde == null || a.edadHasta == null || a.edadDesde <= a.edadHasta, { message: 'La edad "desde" no puede ser mayor que "hasta"', path: ['edadHasta'] });
 
 /** Nombre del archivo del PDF, sin caracteres que confundan al celular. */
 const nombrePdf = (actividad: string) => `Ficha de Actividad - ${actividad.replace(/[\\/:*?"<>|\r\n]/g, ' ').trim()}.pdf`.slice(0, 200);
@@ -343,21 +314,8 @@ export async function rutasFichasActividad(app: FastifyInstance, deps: Dependenc
       exigirEditarFicha(s, f);
       if (asignadoA) await validarUsuarioDeRama(f, asignadoA);
     }
-    if (d.categoriaId) {
-      const c = await deps.db
-        .selectFrom('catalogo_valores')
-        .select('id')
-        .where('id', '=', d.categoriaId)
-        .where('rama_id', '=', f.ficha.rama_id)
-        .where('catalogo', '=', 'categoriaAnexo')
-        .executeTakeFirst();
-      if (!c) throw validacion('La categoría no es de esta rama', { categoriaId: 'Elegí una categoría' });
-    }
-    if (d.edadDesde !== undefined || d.edadHasta !== undefined) {
-      const desde = d.edadDesde !== undefined ? d.edadDesde : anexo.edad_desde;
-      const hasta = d.edadHasta !== undefined ? d.edadHasta : anexo.edad_hasta;
-      if (desde != null && hasta != null && desde > hasta) throw validacion('La edad "desde" no puede ser mayor que "hasta"', { edadHasta: 'Tiene que ser mayor o igual' });
-    }
+    if (d.categoriaId) await validarCategoria(deps.db, f.ficha.rama_id, d.categoriaId);
+    validarEdades(d, anexo);
     const nuevo = {
       titulo: d.titulo ?? anexo.titulo,
       categoriaId: d.categoriaId !== undefined ? d.categoriaId : anexo.categoria_id,
@@ -367,20 +325,7 @@ export async function rutasFichasActividad(app: FastifyInstance, deps: Dependenc
       await trx
         .updateTable('anexos')
         .set({
-          ...(d.titulo !== undefined && { titulo: d.titulo }),
-          ...(d.categoriaId !== undefined && { categoria_id: d.categoriaId }),
-          ...(d.edadDesde !== undefined && { edad_desde: d.edadDesde }),
-          ...(d.edadHasta !== undefined && { edad_hasta: d.edadHasta }),
-          ...(d.participantes !== undefined && { participantes: d.participantes }),
-          ...(d.duracionMinutos !== undefined && { duracion_minutos: d.duracionMinutos }),
-          ...(d.espacio !== undefined && { espacio: d.espacio }),
-          ...(d.educadores !== undefined && { educadores: d.educadores }),
-          ...(d.equipos !== undefined && { equipos: d.equipos }),
-          ...(d.motivacion !== undefined && { motivacion: d.motivacion }),
-          ...(d.objetivos !== undefined && { objetivos: d.objetivos }),
-          ...(d.areas !== undefined && { areas: d.areas }),
-          ...(d.materiales !== undefined && { materiales: json(d.materiales) }),
-          ...(d.desarrollo !== undefined && { desarrollo: d.desarrollo }),
+          ...columnasCambiadas(d),
           ...(asignadoA !== undefined && { asignado_a: asignadoA ?? null }),
           // Si faltan obligatorios, deja de estar completo.
           ...(faltantesAnexo(nuevo).length > 0 && { completo: false }),
@@ -452,9 +397,37 @@ export async function rutasFichasActividad(app: FastifyInstance, deps: Dependenc
       .orderBy('x.numero')
       .limit(500)
       .execute();
-    return filas
+    const deFichas: AnexoReutilizableDTO[] = filas
       .filter((x) => puede(s.asignaciones, 'fichaActividad', 'ver', { grupoId: x.grupo_id, ramaId: x.rama_id, equipoId: x.equipo_id }))
-      .map((x) => ({ id: x.id, numero: x.numero, titulo: x.titulo, categoria: x.categoria, actividadNombre: x.actividad, inicio: x.inicio.toISOString(), ramaNombre: x.rama }));
+      .map((x) => ({ origen: 'ficha', id: x.id, numero: x.numero, titulo: x.titulo, categoria: x.categoria, actividadNombre: x.actividad, inicio: x.inicio.toISOString(), ramaNombre: x.rama }));
+    // El banco de anexos individuales de los grupos donde el usuario ve fichas.
+    const gruposBanco = grupos.filter((g) => veAnexosDelGrupo(s, g));
+    const individuales = gruposBanco.length
+      ? await deps.db
+          .selectFrom('anexos_individuales as x')
+          .innerJoin('ramas as r', 'r.id', 'x.rama_id')
+          .leftJoin('actividades as a', 'a.id', 'x.actividad_id')
+          .leftJoin('catalogo_valores as c', 'c.id', 'x.categoria_id')
+          .select(['x.id', 'x.titulo', 'c.nombre as categoria', 'a.nombre as actividad', 'a.inicio', 'r.nombre as rama'])
+          .where('x.grupo_id', 'in', gruposBanco)
+          .where('x.titulo', '!=', '')
+          .orderBy('x.titulo')
+          .limit(500)
+          .execute()
+      : [];
+    return [
+      ...individuales.map((x): AnexoReutilizableDTO => ({
+        origen: 'individual',
+        id: x.id,
+        numero: null,
+        titulo: x.titulo,
+        categoria: x.categoria,
+        actividadNombre: x.actividad,
+        inicio: x.inicio?.toISOString() ?? null,
+        ramaNombre: x.rama,
+      })),
+      ...deFichas,
+    ];
   });
 
   // La copia es independiente del original y queda asignada a quien la copia.
@@ -463,38 +436,30 @@ export async function rutasFichasActividad(app: FastifyInstance, deps: Dependenc
     const { id } = pId.parse(req.params);
     const f = await cargarFichaActividad(deps.db, id);
     exigirEditarFicha(s, f);
-    const { anexoId } = z.object({ anexoId: z.string().uuid() }).parse(req.body);
-    const origen = await deps.db.selectFrom('anexos').selectAll().where('id', '=', anexoId).executeTakeFirst();
-    if (!origen) throw noEncontrado('El anexo no existe');
-    const fo = await cargarFichaActividad(deps.db, origen.ficha_actividad_id);
-    if (!puede(s.asignaciones, 'fichaActividad', 'ver', objetivoFichaActividad(fo))) throw sinPermiso('No tenés acceso a ese anexo');
-    // La categoría es un catálogo de la rama: de otra rama se busca la del mismo nombre.
-    let categoria = origen.categoria_id;
-    if (categoria && fo.ficha.rama_id !== f.ficha.rama_id) {
-      const nombre = await deps.db.selectFrom('catalogo_valores').select('nombre').where('id', '=', categoria).executeTakeFirst();
-      const propias = await deps.db.selectFrom('catalogo_valores').select(['id', 'nombre']).where('rama_id', '=', f.ficha.rama_id).where('catalogo', '=', 'categoriaAnexo').where('activo', '=', true).execute();
-      categoria = propias.find((c) => normalizarTexto(c.nombre) === normalizarTexto(nombre?.nombre))?.id ?? null;
+    // anexoId: de otra ficha; anexoIndividualId: del banco de anexos individuales.
+    const cuerpo = z.union([z.object({ anexoId: z.string().uuid() }), z.object({ anexoIndividualId: z.string().uuid() })]).parse(req.body);
+    let origen: FilaAnexo | FilaAnexoIndividual;
+    let ramaOrigen: string;
+    if ('anexoId' in cuerpo) {
+      const a = await deps.db.selectFrom('anexos').selectAll().where('id', '=', cuerpo.anexoId).executeTakeFirst();
+      if (!a) throw noEncontrado('El anexo no existe');
+      const fo = await cargarFichaActividad(deps.db, a.ficha_actividad_id);
+      if (!puede(s.asignaciones, 'fichaActividad', 'ver', objetivoFichaActividad(fo))) throw sinPermiso('No tenés acceso a ese anexo');
+      origen = a;
+      ramaOrigen = fo.ficha.rama_id;
+    } else {
+      const a = await cargarAnexoIndividual(deps.db, cuerpo.anexoIndividualId);
+      if (!permisosAnexoIndividual(s, a).ver) throw sinPermiso('No tenés acceso a ese anexo');
+      origen = a;
+      ramaOrigen = a.rama_id;
     }
     const usuarios = await usuariosDeRama(deps.db, f.ficha.grupo_id, f.ficha.rama_id);
-    const datos = {
-      titulo: origen.titulo,
-      categoria_id: categoria,
-      edad_desde: origen.edad_desde,
-      edad_hasta: origen.edad_hasta,
-      participantes: origen.participantes,
-      duracion_minutos: origen.duracion_minutos,
-      espacio: origen.espacio,
-      educadores: origen.educadores,
-      // La cantidad de equipos depende de la rama: se vuelve a la de la rama actual.
-      equipos: fo.ficha.rama_id === f.ficha.rama_id ? origen.equipos : null,
-      motivacion: origen.motivacion,
-      objetivos: origen.objetivos,
-      areas: origen.areas,
-      materiales: json(origen.materiales),
-      desarrollo: origen.desarrollo,
+    const datos = await contenidoParaCopiar(deps.db, origen, ramaOrigen, f.ficha.rama_id);
+    await crearAnexo(f, {
+      ...datos,
       asignado_a: usuarios.some((u) => u.id === s.usuarioId) ? s.usuarioId : null,
-    };
-    await crearAnexo(f, { ...datos, completo: origen.completo && faltantesAnexo({ titulo: datos.titulo, categoriaId: categoria, desarrollo: datos.desarrollo }).length === 0 });
+      completo: origen.completo && faltantesAnexo({ titulo: datos.titulo, categoriaId: datos.categoria_id, desarrollo: datos.desarrollo }).length === 0,
+    });
     return reply.status(201).send(await respuesta(s, id));
   });
 
@@ -515,7 +480,37 @@ export async function rutasFichasActividad(app: FastifyInstance, deps: Dependenc
       .orderBy('a.inicio')
       .orderBy('x.numero')
       .execute();
-    return filas.map((x) => ({ id: x.id, numero: x.numero, titulo: x.titulo, fichaActividadId: x.ficha_id, actividadNombre: x.nombre, inicio: x.inicio.toISOString(), ramaId: x.rama_id }));
+    // Anexos individuales asignados; los de una actividad cancelada no figuran.
+    const individuales = await deps.db
+      .selectFrom('anexos_individuales as x')
+      .leftJoin('actividades as a', 'a.id', 'x.actividad_id')
+      .select(['x.id', 'x.titulo', 'x.rama_id', 'a.nombre', 'a.inicio'])
+      .where('x.asignado_a', '=', s.usuarioId)
+      .where('x.completo', '=', false)
+      .where('x.grupo_id', 'in', grupos)
+      .where('a.cancelada_en', 'is', null)
+      .orderBy('x.creado_en')
+      .execute();
+    return [
+      ...filas.map((x): AnexoPendienteDTO => ({
+        tipo: 'ficha',
+        id: x.id,
+        numero: x.numero,
+        titulo: x.titulo,
+        fichaActividadId: x.ficha_id,
+        actividadNombre: x.nombre,
+        inicio: x.inicio.toISOString(),
+        ramaId: x.rama_id,
+      })),
+      ...individuales.map((x): AnexoPendienteDTO => ({
+        tipo: 'individual',
+        id: x.id,
+        titulo: x.titulo,
+        actividadNombre: x.nombre,
+        inicio: x.inicio?.toISOString() ?? null,
+        ramaId: x.rama_id,
+      })),
+    ];
   });
 
   // ---- PDF (RF-099 a RF-104)

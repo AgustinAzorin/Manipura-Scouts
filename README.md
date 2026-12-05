@@ -216,7 +216,33 @@ Criterios tomados donde el SRS no decide:
   botones para marcarlas y una vista previa.
 - **Reutilizar (RF-105):** se ofrecen los anexos con título de fichas que el usuario puede ver. La copia queda
   asignada a quien la hace; si viene de otra rama, la categoría se busca por nombre en la rama actual y la
-  cantidad de equipos vuelve a la de la rama.
+  cantidad de equipos vuelve a la de la rama. También se ofrecen los anexos del banco del grupo.
+
+### Anexos individuales (fuera del SRS)
+
+Anexos sin Ficha de Actividad: el **banco de anexos** del grupo y los **anexos sueltos de una actividad**
+que no necesita la ficha completa (por ejemplo, la reunión del sábado). Tienen los mismos campos que los
+anexos de la ficha (RD-005) y su propio PDF.
+
+| Qué | Dónde | Pruebas |
+|---|---|---|
+| Tabla, permisos y rutas | `migrations/005_anexos_individuales.sql`, `rutas/anexos-individuales.ts`, `servicios/anexos-individuales.ts`, `servicios/anexos.ts` (campos y copia, compartidos con la ficha) | `anexos-individuales.test.ts` |
+| PDF propio | `servicios/pdf-ficha.ts` (`generarPdfAnexo`), app `lib/fichaActividad.ts` (`compartirPdfAnexo`, `verPdfAnexo`) | `anexos-individuales.test.ts` |
+| Copiar a una ficha y pendientes | `rutas/fichas-actividad.ts` (`anexos-reutilizables`, `anexos/copiar` con `anexoIndividualId`, `/yo/anexos-pendientes`) | `anexos-individuales.test.ts` |
+| App | `anexos/index.tsx` (banco), `anexos/[id].tsx`, `actividad/[id]/anexos.tsx`, `ui/formulario-anexo.tsx` (el mismo formulario que la ficha), `ui/lista-anexos.tsx` | recorrido en navegador |
+
+- **Quién los ve:** todo el grupo, es decir, cualquiera con permiso de ver Ficha de Actividad en alguna rama
+  o equipo del grupo, más el autor y el asignado.
+- **Rama:** cada anexo es de una rama, que da el catálogo de categorías, los usuarios a los que se asigna y
+  la cantidad de equipos. Con actividad es la rama de la actividad; si la actividad es de grupo o el anexo
+  va al banco, la rama desde la que se crea.
+- **Permisos:** crear requiere crear en Ficha de Actividad en esa rama. Completarlo puede el autor, el
+  asignado o quien edita fichas en la rama; asignarlo, el autor o quien edita fichas; borrarlo, el autor o
+  quien elimina fichas.
+- **PDF:** se genera en cada pedido con lo último guardado y se conserva solo el último. Lo puede pedir
+  quien ve el anexo. Si no está completo, sale con la marca BORRADOR.
+- **Actividad:** se elige al crear el anexo. Si la actividad se cancela, el anexo deja de figurar entre los
+  pendientes, pero sigue en el banco.
 
 ## Trazabilidad de la Parte 4 (gráficos, inicio y exportación)
 

@@ -360,12 +360,8 @@ export interface TablaFichasActividad {
   actualizado_en: Creado;
 }
 
-export interface TablaAnexos {
-  id: Generated<string>;
-  grupo_id: string;
-  ficha_actividad_id: string;
-  numero: number;
-  asignado_a: string | null;
+/** Campos de RD-005, comunes a los anexos de la ficha y a los anexos individuales. */
+export interface ColumnasContenidoAnexo {
   titulo: Generated<string>;
   categoria_id: string | null;
   edad_desde: number | null;
@@ -380,7 +376,28 @@ export interface TablaAnexos {
   areas: Generated<string>;
   materiales: ColumnType<MaterialAnexo[], string | undefined, string>;
   desarrollo: Generated<string>;
+}
+
+export interface TablaAnexos extends ColumnasContenidoAnexo {
+  id: Generated<string>;
+  grupo_id: string;
+  ficha_actividad_id: string;
+  numero: number;
+  asignado_a: string | null;
   completo: Generated<boolean>;
+  actualizado_en: Creado;
+}
+
+export interface TablaAnexosIndividuales extends ColumnasContenidoAnexo {
+  id: Generated<string>;
+  grupo_id: string;
+  rama_id: string;
+  actividad_id: string | null;
+  creado_por: string | null;
+  asignado_a: string | null;
+  completo: Generated<boolean>;
+  pdf_archivo_id: string | null;
+  creado_en: Creado;
   actualizado_en: Creado;
 }
 
@@ -416,6 +433,7 @@ export interface BaseDeDatos {
   cabeceras_ficha: TablaCabecerasFicha;
   fichas_actividad: TablaFichasActividad;
   anexos: TablaAnexos;
+  anexos_individuales: TablaAnexosIndividuales;
 }
 
 export type Db = Kysely<BaseDeDatos>;
@@ -423,6 +441,7 @@ export type FilaFicha = Selectable<TablaFichas>;
 export type FilaActividad = Selectable<TablaActividades>;
 export type FilaFichaActividad = Selectable<TablaFichasActividad>;
 export type FilaAnexo = Selectable<TablaAnexos>;
+export type FilaAnexoIndividual = Selectable<TablaAnexosIndividuales>;
 export type FilaRol = Selectable<TablaRoles>;
 
 /**

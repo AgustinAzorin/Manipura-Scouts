@@ -96,6 +96,9 @@ function Raiz() {
               <Stack.Screen name="ficha-actividad/[id]/anexo/[anexoId]" options={{ title: 'Anexo' }} />
               <Stack.Screen name="ficha-actividad/[id]/reutilizar" options={{ title: 'Copiar un anexo' }} />
               <Stack.Screen name="anexos-pendientes" options={{ title: 'Mis anexos pendientes' }} />
+              <Stack.Screen name="anexos/index" options={{ title: 'Banco de anexos' }} />
+              <Stack.Screen name="anexos/[id]" options={{ title: 'Anexo' }} />
+              <Stack.Screen name="actividad/[id]/anexos" options={{ title: 'Anexos sueltos' }} />
               <Stack.Screen name="calendario" options={{ title: 'Calendario' }} />
               <Stack.Screen name="avisos" options={{ title: 'Avisos' }} />
               <Stack.Screen name="admin/index" options={{ title: 'Administración' }} />

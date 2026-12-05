@@ -4,7 +4,7 @@ import * as Sharing from 'expo-sharing';
 import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
-import type { AnexoPendienteDTO, FichaActividadDTO } from '@scouttracker/shared';
+import type { AnexoIndividualDTO, AnexoIndividualResumenDTO, AnexoPendienteDTO, FichaActividadDTO } from '@scouttracker/shared';
 import { api, mensajeDeError, SinConexion } from './api';
 import { useDatos } from './datos';
 import { descargarEnNavegador } from './descargas';
@@ -34,20 +34,31 @@ export function useFichaActividad(id: string | undefined) {
   return { ficha, setFicha, error, recargar };
 }
 
-const enlacePdf = (fichaId: string) => api.get<{ url: string }>(`/fichas-actividad/${fichaId}/pdf/enlace`);
+/** Da el enlace temporal de 10 minutos (RNF-022) a un PDF guardado. */
+type ObtenerEnlace = () => Promise<{ url: string }>;
 
-/** Abre el PDF guardado con el enlace temporal de 10 minutos (RNF-022). */
-export async function verPdf(fichaId: string): Promise<void> {
-  const { url } = await enlacePdf(fichaId);
+const enlacePdfFicha = (fichaId: string) => () => api.get<{ url: string }>(`/fichas-actividad/${fichaId}/pdf/enlace`);
+/** El PDF del anexo individual se genera en cada pedido, con lo último que tiene cargado. */
+const enlacePdfAnexo = (anexoId: string) => () => api.post<{ url: string }>(`/anexos-individuales/${anexoId}/pdf`, {});
+
+/** Abre el PDF guardado de la ficha. */
+export const verPdf = (fichaId: string) => abrirPdf(enlacePdfFicha(fichaId));
+export const compartirPdf = (fichaId: string, nombreArchivo: string) => descargarYCompartirPdf(enlacePdfFicha(fichaId), nombreArchivo, 'Compartir Ficha de Actividad');
+/** Genera y abre el PDF del anexo individual. */
+export const verPdfAnexo = (anexoId: string) => abrirPdf(enlacePdfAnexo(anexoId));
+export const compartirPdfAnexo = (anexoId: string, nombreArchivo: string) => descargarYCompartirPdf(enlacePdfAnexo(anexoId), nombreArchivo, 'Compartir anexo');
+
+async function abrirPdf(enlace: ObtenerEnlace): Promise<void> {
+  const { url } = await enlace();
   await WebBrowser.openBrowserAsync(url);
 }
 
 /**
- * RF-104 / RI-009: descarga el PDF guardado a la caché del celular y abre el menú de compartir del
+ * RF-104 / RI-009: descarga el PDF a la caché del celular y abre el menú de compartir del
  * sistema con el archivo. En la versión web lo guarda en las descargas del navegador.
  */
-export async function compartirPdf(fichaId: string, nombreArchivo: string): Promise<void> {
-  const { url } = await enlacePdf(fichaId);
+async function descargarYCompartirPdf(enlace: ObtenerEnlace, nombreArchivo: string, tituloDialogo: string): Promise<void> {
+  const { url } = await enlace();
   if (Platform.OS === 'web') {
     let r: Response;
     try {
@@ -67,7 +78,50 @@ export async function compartirPdf(fichaId: string, nombreArchivo: string): Prom
   const destino = new File(dir, nombreArchivo.replace(/[\\/:*?"<>|]/g, ' '));
   if (destino.exists) destino.delete();
   const archivo = await File.downloadFileAsync(url, destino);
-  await Sharing.shareAsync(archivo.uri, { mimeType: 'application/pdf', dialogTitle: 'Compartir Ficha de Actividad', UTI: 'com.adobe.pdf' });
+  await Sharing.shareAsync(archivo.uri, { mimeType: 'application/pdf', dialogTitle: tituloDialogo, UTI: 'com.adobe.pdf' });
+}
+
+/** Anexo individual desde el servidor; se vuelve a pedir cuando la pantalla queda adelante. */
+export function useAnexoIndividual(id: string | undefined) {
+  const [anexo, setAnexo] = useState<AnexoIndividualDTO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const recargar = useCallback(async () => {
+    if (!id) return;
+    try {
+      setAnexo(await api.get<AnexoIndividualDTO>(`/anexos-individuales/${id}`));
+      setError(null);
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
+  }, [id]);
+  useFocusEffect(
+    useCallback(() => {
+      void recargar();
+    }, [recargar]),
+  );
+  return { anexo, error, recargar };
+}
+
+/** Banco de anexos del grupo (o los de una actividad); se vuelve a pedir al volver a la pantalla. */
+export function useAnexosIndividuales(grupoId: string | undefined, actividadId?: string) {
+  const [anexos, setAnexos] = useState<AnexoIndividualResumenDTO[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const ruta = grupoId ? `/grupos/${grupoId}/anexos-individuales${actividadId ? `?actividadId=${actividadId}` : ''}` : null;
+  const recargar = useCallback(async () => {
+    if (!ruta) return;
+    try {
+      setAnexos(await api.get<AnexoIndividualResumenDTO[]>(ruta));
+      setError(null);
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
+  }, [ruta]);
+  useFocusEffect(
+    useCallback(() => {
+      void recargar();
+    }, [recargar]),
+  );
+  return { anexos, error, recargar };
 }
 
 /** RF-095: anexos asignados al usuario que falta completar. Requiere conexión. */

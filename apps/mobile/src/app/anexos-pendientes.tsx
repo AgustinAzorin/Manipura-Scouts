@@ -1,12 +1,24 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { View } from 'react-native';
-import { fechaAR, formatearFecha } from '@scouttracker/shared';
+import { fechaAR, formatearFecha, type AnexoPendienteDTO } from '@scouttracker/shared';
 import { useDatos } from '../lib/datos';
 import { useAnexosPendientes } from '../lib/fichaActividad';
 import { Aviso, ItemMenu, Pantalla, Parrafo } from '../ui/componentes';
 
-/** RF-095: anexos asignados al usuario que todavía tiene que completar. */
+const tituloDe = (a: AnexoPendienteDTO) => {
+  const titulo = a.titulo.trim();
+  if (a.tipo === 'ficha') return `Anexo ${a.numero}${titulo ? ` · ${titulo}` : ''}`;
+  return titulo || 'Anexo sin título';
+};
+
+const detalleDe = (a: AnexoPendienteDTO) => {
+  const actividad = a.actividadNombre && a.inicio ? `${a.actividadNombre} · ${formatearFecha(fechaAR(a.inicio))}` : null;
+  if (a.tipo === 'ficha') return actividad ?? '';
+  return actividad ? `Anexo suelto · ${actividad}` : 'Banco de anexos';
+};
+
+/** RF-095: anexos asignados al usuario que todavía tiene que completar, de fichas o individuales. */
 export default function AnexosPendientes() {
   const router = useRouter();
   const { sinConexion } = useDatos();
@@ -24,9 +36,9 @@ export default function AnexosPendientes() {
         {anexos.map((a) => (
           <ItemMenu
             key={a.id}
-            titulo={`Anexo ${a.numero}${a.titulo.trim() ? ` · ${a.titulo.trim()}` : ''}`}
-            detalle={`${a.actividadNombre} · ${formatearFecha(fechaAR(a.inicio))}`}
-            onPress={() => router.push(`/ficha-actividad/${a.fichaActividadId}/anexo/${a.id}`)}
+            titulo={tituloDe(a)}
+            detalle={detalleDe(a)}
+            onPress={() => router.push(a.tipo === 'ficha' ? `/ficha-actividad/${a.fichaActividadId}/anexo/${a.id}` : `/anexos/${a.id}`)}
           />
         ))}
       </View>

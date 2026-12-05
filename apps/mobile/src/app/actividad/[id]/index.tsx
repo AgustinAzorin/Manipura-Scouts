@@ -207,7 +207,10 @@ export default function VistaActividad() {
         <View style={{ gap: espacio.s, marginTop: espacio.l }}>
           <Boton titulo="Reporte de asistencia" variante="secundario" onPress={() => router.push(`/actividad/${actividad.id}/reporte`)} />
           {tienePermiso(p, 'fichaActividad', 'ver') ? (
-            <Boton titulo="Ficha de Actividad" variante="secundario" onPress={() => router.push(`/actividad/${actividad.id}/ficha`)} deshabilitado={sinConexion} />
+            <>
+              <Boton titulo="Ficha de Actividad" variante="secundario" onPress={() => router.push(`/actividad/${actividad.id}/ficha`)} deshabilitado={sinConexion} />
+              <Boton titulo="Anexos sueltos (sin ficha)" variante="secundario" onPress={() => router.push(`/actividad/${actividad.id}/anexos`)} deshabilitado={sinConexion} />
+            </>
           ) : null}
           {tienePermiso(p, 'actividades', 'editar') && !cancelada && guardada ? (
             <>

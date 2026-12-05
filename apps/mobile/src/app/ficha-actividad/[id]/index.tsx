@@ -95,7 +95,7 @@ export default function VistaFichaActividad() {
       {editar ? (
         <>
           <Boton titulo="Agregar anexo" variante="secundario" onPress={() => void agregarAnexo()} cargando={ocupado === 'anexo'} deshabilitado={sinConexion} />
-          <Boton titulo="Copiar un anexo de otra ficha" variante="texto" onPress={() => router.push(`/ficha-actividad/${ficha.id}/reutilizar`)} deshabilitado={sinConexion} />
+          <Boton titulo="Copiar un anexo del banco o de otra ficha" variante="texto" onPress={() => router.push(`/ficha-actividad/${ficha.id}/reutilizar`)} deshabilitado={sinConexion} />
         </>
       ) : null}
 
