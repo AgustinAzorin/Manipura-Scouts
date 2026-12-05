@@ -61,6 +61,9 @@ export function useSeccionesNavegacion(): SeccionNavegacion[] {
     if (tienePermiso(p, 'calendario', 'ver')) {
       actividades.push({ titulo: 'Calendario', detalle: 'Actividades, cumpleaños, feriados y tus recordatorios', ruta: '/calendario' });
     }
+    if (tienePermiso(p, 'fichaActividad', 'ver')) {
+      actividades.push({ titulo: 'Banco de anexos', detalle: 'Dinámicas sueltas del grupo, con su PDF (requiere conexión)', ruta: '/anexos' });
+    }
     actividades.push({
       titulo: 'Mis anexos pendientes',
       detalle: anexos.length ? `${anexos.length} para completar (requiere conexión)` : 'Ninguno (requiere conexión)',

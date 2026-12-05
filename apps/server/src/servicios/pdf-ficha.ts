@@ -14,8 +14,11 @@ import {
   textoEdades,
   textoMaterial,
   textoResponsable,
-  type AnexoDTO,
+  type AnexoIndividualDTO,
+  type CabeceraDTO,
+  type DatosAnexo,
   type FichaActividadDTO,
+  type ItemCompra,
   type MaterialAnexo,
   type Segmento,
 } from '@scouttracker/shared';
@@ -62,7 +65,7 @@ function desarrollo(texto: string): Content[] {
   );
 }
 
-function celdaMateriales(a: AnexoDTO, equipos: number): Content[] {
+function celdaMateriales(a: DatosAnexo, equipos: number): Content[] {
   const porEquipo = a.materiales.filter((m) => m.porEquipo);
   const generales = a.materiales.filter((m) => !m.porEquipo);
   const items = (ms: MaterialAnexo[]) => lista(ms.map(textoMaterial));
@@ -73,24 +76,34 @@ function celdaMateriales(a: AnexoDTO, equipos: number): Content[] {
   return partes;
 }
 
+interface OpcionesTablaAnexo {
+  /** Número en la ficha; los anexos individuales no tienen. */
+  numero: number | null;
+  categoria: string;
+  /** Equipos activos de la rama, para los materiales "por equipo" (RN-10). */
+  equipos: number;
+  /** En el borrador de la ficha, el anexo sin completar va como pendiente (RF-100). */
+  pendiente: { asignadoA: string | null } | null;
+}
+
 /** Un anexo como la tabla del ejemplo; todos con el mismo formato (RF-102). */
-function tablaAnexo(a: AnexoDTO, ficha: FichaActividadDTO, borrador: boolean): Content {
+function tablaAnexo(a: DatosAnexo, op: OpcionesTablaAnexo): Content {
   const encabezadoAnexo: TableCell = {
-    text: `ANEXO ${a.numero}${a.titulo.trim() ? `   ${a.titulo.trim()}` : ''}`,
+    text: `ANEXO${op.numero !== null ? ` ${op.numero}` : ''}${a.titulo.trim() ? `   ${a.titulo.trim()}` : ''}`,
     bold: true,
     colSpan: 3,
     fillColor: COLOR_ANEXO,
     margin: [4, 6, 4, 6],
   };
   const fila3 = (c: TableCell): TableCell[] => [Object.assign(c, { colSpan: 3 }), {}, {}];
-  if (borrador && !a.completo) {
-    const quien = a.asignadoA ? `asignado a ${a.asignadoA.nombre}` : 'sin asignar';
+  if (op.pendiente) {
+    const quien = op.pendiente.asignadoA ? `asignado a ${op.pendiente.asignadoA}` : 'sin asignar';
     return {
       table: { widths: ['*', '*', '*'], headerRows: 1, keepWithHeaderRows: 1, body: [[encabezadoAnexo, {}, {}], fila3({ text: `Pendiente — ${quien}`, italics: true, margin: [4, 8, 4, 8] })] },
       margin: [0, 16, 0, 0],
     };
   }
-  const categoria = ficha.categorias.find((c) => c.id === a.categoriaId)?.nombre ?? '';
+  const categoria = op.categoria;
   const valor = (t: string, v: string): TableCell => ({ text: [{ text: `${t}: `, bold: true }, v || '-'] });
   return {
     table: {
@@ -104,7 +117,7 @@ function tablaAnexo(a: AnexoDTO, ficha: FichaActividadDTO, borrador: boolean): C
         [valor('Categoría', categoria), valor('Edad', textoEdades(a.edadDesde, a.edadHasta)), valor('Cantidad de participantes', a.participantes?.toString() ?? '')],
         [valor('Espacio', a.espacio), valor('Duración', formatearDuracion(a.duracionMinutos)), valor('Cantidad de educadores', a.educadores)],
         fila3(valor('Motivación', a.motivacion)),
-        [{ stack: celdaMateriales(a, ficha.equiposActivos) }, valor('Objetivos', a.objetivos), valor('Áreas', a.areas)],
+        [{ stack: celdaMateriales(a, op.equipos) }, valor('Objetivos', a.objetivos), valor('Áreas', a.areas)],
         fila3({ stack: [{ text: 'Desarrollo:', bold: true, margin: [0, 0, 0, 4] }, ...desarrollo(a.desarrollo)] }),
       ],
     },
@@ -182,35 +195,41 @@ export function definicionPdf(ficha: FichaActividadDTO, op: OpcionesPdf): TDocum
   if (filas.length === 0) contenido.push({ text: 'Sin actividades cargadas.', italics: true, margin: [0, 4, 0, 0] });
 
   // Un anexo por sección (RF-102)
-  for (const a of anexos) contenido.push(tablaAnexo(a, ficha, op.borrador));
+  for (const a of anexos) {
+    const categoria = ficha.categorias.find((c) => c.id === a.categoriaId)?.nombre ?? '';
+    const pendiente = op.borrador && !a.completo ? { asignadoA: a.asignadoA?.nombre ?? null } : null;
+    contenido.push(tablaAnexo(a, { numero: a.numero, categoria, equipos: ficha.equiposActivos, pendiente }));
+  }
 
   // Lista de compras / logística (RF-099, RN-10)
-  const compras = listaDeCompras(anexos, ficha.equiposActivos);
   contenido.push({ text: 'Lista de compras / logística', style: 'titulo', pageBreak: 'before' });
-  contenido.push(
-    compras.length
-      ? {
-          table: {
-            headerRows: 1,
-            widths: [60, '*', 60],
-            body: [
-              ['CANTIDAD', 'MATERIAL', 'ANEXO'].map((t) => ({ text: t, style: 'encabezadoTabla' })),
-              ...compras.map((c) => [
-                { text: c.cantidad === null ? '-' : formatearCantidad(c.cantidad), alignment: 'center' as const },
-                c.descripcion,
-                { text: c.anexos.join(', '), alignment: 'center' as const },
-              ]),
-            ],
-          },
-          style: 'tabla',
-        }
-      : { text: 'Los anexos no tienen materiales cargados.', italics: true },
-  );
+  contenido.push(tablaCompras(listaDeCompras(anexos, ficha.equiposActivos), true));
 
+  return documento(contenido, op, `Ficha de Actividad — ${ficha.actividad.nombre}`, ficha.cabecera.nombreComunidad);
+}
+
+/** RF-099: la tabla de la lista de compras; la columna ANEXO solo tiene sentido en la ficha. */
+function tablaCompras(compras: ItemCompra[], conAnexo: boolean): Content {
+  if (compras.length === 0) return { text: conAnexo ? 'Los anexos no tienen materiales cargados.' : 'El anexo no tiene materiales cargados.', italics: true };
+  const cantidad = (c: ItemCompra) => ({ text: c.cantidad === null ? '-' : formatearCantidad(c.cantidad), alignment: 'center' as const });
+  return {
+    table: {
+      headerRows: 1,
+      widths: conAnexo ? [60, '*', 60] : [60, '*'],
+      body: [
+        (conAnexo ? ['CANTIDAD', 'MATERIAL', 'ANEXO'] : ['CANTIDAD', 'MATERIAL']).map((t) => ({ text: t, style: 'encabezadoTabla' })),
+        ...compras.map((c) => (conAnexo ? [cantidad(c), c.descripcion, { text: c.anexos.join(', '), alignment: 'center' as const }] : [cantidad(c), c.descripcion])),
+      ],
+    },
+    style: 'tabla',
+  };
+}
+
+function documento(contenido: Content[], op: OpcionesPdf, titulo: string, asunto: string): TDocumentDefinitions {
   return {
     pageSize: 'A4',
     pageMargins: [64, 56, 64, 56],
-    info: { title: `Ficha de Actividad — ${ficha.actividad.nombre}`, subject: ficha.cabecera.nombreComunidad },
+    info: { title: titulo, subject: asunto },
     ...(op.borrador
       ? {
           watermark: { text: 'BORRADOR', color: '#9E9E9E', opacity: 0.25, bold: true },
@@ -224,6 +243,7 @@ export function definicionPdf(ficha: FichaActividadDTO, op: OpcionesPdf): TDocum
     defaultStyle: { font: 'Roboto', fontSize: 11, lineHeight: 1.35, fontFeatures: SIN_LIGADURAS },
     styles: {
       portada: { fontSize: 14, bold: true, alignment: 'center', lineHeight: 1.6, margin: [0, 32, 0, 0] },
+      encabezadoAnexo: { fontSize: 12, bold: true, alignment: 'center', lineHeight: 1.4 },
       titulo: { fontSize: 13, bold: true, margin: [0, 0, 0, 8] },
       tabla: { fontSize: 10, lineHeight: 1.15 },
       encabezadoTabla: { bold: true, fontSize: 8, alignment: 'center' },
@@ -233,4 +253,30 @@ export function definicionPdf(ficha: FichaActividadDTO, op: OpcionesPdf): TDocum
 
 export async function generarPdfFicha(ficha: FichaActividadDTO, op: OpcionesPdf): Promise<Buffer> {
   return pdfmake.createPdf(definicionPdf(ficha, op)).getBuffer();
+}
+
+export interface OpcionesPdfAnexo extends OpcionesPdf {
+  cabecera: Pick<CabeceraDTO, 'nombreGrupo' | 'nombreComunidad'>;
+  categoria: string;
+}
+
+/**
+ * PDF de un anexo individual: encabezado con el grupo y la comunidad (y la actividad, si tiene),
+ * la tabla del anexo con el mismo formato que en la ficha y los materiales totales. Si no está
+ * completo sale como borrador, pero con todo lo cargado.
+ */
+export function definicionPdfAnexo(a: AnexoIndividualDTO, op: OpcionesPdfAnexo): TDocumentDefinitions {
+  const contenido: Content[] = [];
+  if (op.logo) contenido.push({ image: 'logo', fit: [64, 64], alignment: 'center', margin: [0, 0, 0, 8] });
+  contenido.push({ text: [op.cabecera.nombreGrupo, '\n', op.cabecera.nombreComunidad], style: 'encabezadoAnexo', margin: [0, 0, 0, 12] });
+  if (a.actividad) {
+    contenido.push(etiqueta('Actividad', a.actividad.nombre), etiqueta('Fecha', fechaFicha(a.actividad.inicio, a.actividad.fin)));
+  }
+  contenido.push(tablaAnexo(a, { numero: null, categoria: op.categoria, equipos: a.equiposActivos, pendiente: null }));
+  contenido.push(titulo('Materiales totales', { margin: [0, 20, 0, 4] }), tablaCompras(listaDeCompras([{ ...a, numero: 1 }], a.equiposActivos), false));
+  return documento(contenido, op, `Anexo — ${a.titulo.trim() || 'sin título'}`, op.cabecera.nombreComunidad);
+}
+
+export async function generarPdfAnexo(a: AnexoIndividualDTO, op: OpcionesPdfAnexo): Promise<Buffer> {
+  return pdfmake.createPdf(definicionPdfAnexo(a, op)).getBuffer();
 }

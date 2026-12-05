@@ -141,26 +141,67 @@ export interface FichaActividadDTO {
   permisos: { editar: boolean; eliminar: boolean };
 }
 
-/** RF-095: anexo asignado al usuario que todavía no está completo. */
-export interface AnexoPendienteDTO {
-  id: string;
-  numero: number;
-  titulo: string;
-  fichaActividadId: string;
-  actividadNombre: string;
-  inicio: string;
-  ramaId: string;
-}
+/**
+ * RF-095: anexo asignado al usuario que todavía no está completo. Puede ser de una Ficha de
+ * Actividad o un anexo individual (sin ficha, con o sin actividad).
+ */
+export type AnexoPendienteDTO =
+  | { tipo: 'ficha'; id: string; numero: number; titulo: string; fichaActividadId: string; actividadNombre: string; inicio: string; ramaId: string }
+  | { tipo: 'individual'; id: string; titulo: string; actividadNombre: string | null; inicio: string | null; ramaId: string };
 
-/** RF-105: anexo de otra ficha que se puede copiar. */
+/**
+ * RF-105: anexo que se puede copiar a una ficha: de otra ficha o del banco de anexos individuales.
+ * Los individuales no tienen número y la actividad es opcional.
+ */
 export interface AnexoReutilizableDTO {
+  origen: 'ficha' | 'individual';
   id: string;
-  numero: number;
+  numero: number | null;
   titulo: string;
   categoria: string | null;
-  actividadNombre: string;
-  inicio: string;
+  actividadNombre: string | null;
+  inicio: string | null;
   ramaNombre: string;
+}
+
+/** Actividad a la que se vincula un anexo individual. */
+export interface ActividadDeAnexoDTO {
+  id: string;
+  nombre: string;
+  inicio: string;
+  fin: string;
+}
+
+/** Anexo individual en el banco del grupo. */
+export interface AnexoIndividualResumenDTO {
+  id: string;
+  titulo: string;
+  categoria: string | null;
+  ramaId: string;
+  ramaNombre: string;
+  actividad: ActividadDeAnexoDTO | null;
+  asignadoA: UsuarioRamaDTO | null;
+  completo: boolean;
+  actualizadoEn: string;
+}
+
+/** Anexo individual completo, con lo que hace falta para editarlo. */
+export interface AnexoIndividualDTO extends DatosAnexo {
+  id: string;
+  grupoId: string;
+  ramaId: string;
+  ramaNombre: string;
+  actividad: ActividadDeAnexoDTO | null;
+  creadoPor: UsuarioRamaDTO | null;
+  asignadoA: UsuarioRamaDTO | null;
+  completo: boolean;
+  actualizadoEn: string;
+  /** Valores del catálogo "Categoría de anexo" de la rama. */
+  categorias: { id: string; nombre: string; activo: boolean }[];
+  usuariosRama: UsuarioRamaDTO[];
+  equiposActivos: number;
+  /** editar: completar el contenido; asignar: elegir quién lo completa. */
+  permisos: { editar: boolean; asignar: boolean; eliminar: boolean };
 }
 
 // ---------------------------------------------------------------------------
