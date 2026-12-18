@@ -455,10 +455,23 @@ export function opcionesSsl(entorno: NodeJS.ProcessEnv = process.env): pg.PoolCo
   return undefined;
 }
 
+/**
+ * Las conexiones sin uso se conservan 5 minutos. Con los 10 segundos que trae pg, entre una corrida
+ * de avisos y la siguiente (un minuto) no quedaba ninguna, el pooler de Supabase apagaba su pool y
+ * a veces rechazaba la conexión que llegaba en ese momento (EMAXCONNSESSION, 57P01).
+ */
+export const CONEXION_SIN_USO_MS = 5 * 60 * 1000;
+
+export function crearPool(connectionString: string): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max: 10, idleTimeoutMillis: CONEXION_SIN_USO_MS, keepAlive: true, ssl: opcionesSsl() });
+  // Si la base corta una conexión sin uso, el pool la descarta y abre otra cuando haga falta.
+  // Sin este manejador, ese corte tira abajo el proceso.
+  pool.on('error', (e) => console.error('Se cortó una conexión sin uso con la base:', e.message));
+  return pool;
+}
+
 export function crearDb(connectionString: string): Db {
-  return new Kysely<BaseDeDatos>({
-    dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString, max: 10, ssl: opcionesSsl() }) }),
-  });
+  return new Kysely<BaseDeDatos>({ dialect: new PostgresDialect({ pool: crearPool(connectionString) }) });
 }
 
 export const json = (v: unknown): string => JSON.stringify(v);
