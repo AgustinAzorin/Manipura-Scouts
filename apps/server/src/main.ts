@@ -7,6 +7,7 @@ import { Mailer, TransporteConsola, TransporteResend } from './servicios/mailer'
 import { procesarAvisos } from './servicios/avisos';
 import { FuenteArgentinaDatos } from './servicios/feriados';
 import { notificarError } from './servicios/monitoreo';
+import { conReintento } from './servicios/reintento';
 import { TransporteExpo, TransportePushConsola } from './servicios/push';
 import { ejecutarTareas } from './servicios/tareas';
 
@@ -37,12 +38,13 @@ const correrTareas = () =>
 void correrTareas();
 setInterval(correrTareas, 60 * 60 * 1000).unref();
 
-// Avisos programados y de cumpleaños (RF-078, RF-083): cada minuto.
+// Avisos programados y de cumpleaños (RF-078, RF-083): cada minuto. Se puede reintentar entero
+// porque cada aviso se marca antes de enviarlo: repetirlo no lo duplica.
 let procesando = false;
 setInterval(() => {
   if (procesando) return;
   procesando = true;
-  procesarAvisos(deps)
+  conReintento(() => procesarAvisos(deps))
     .then((r) => (r.actividades || r.cumpleanios || r.omitidos) && app.log.info(r, 'avisos enviados'))
     .catch((e) => notificarError(deps, e, 'avisos').catch(() => app.log.error(e)))
     .finally(() => (procesando = false));
